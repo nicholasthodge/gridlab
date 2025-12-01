@@ -1,6 +1,5 @@
 # `gridlab`
-![demo gif](./assets/demo.gif)
-
+![demo gif](.assets/demo.gif)
 A **simple** Python environment for experimenting with gridworlds for single or multi-agent reinforcement learning.
 
 ## Getting Started
@@ -79,6 +78,43 @@ Terminal states are defined by a returned value of `done=True` from the `step` m
 ### State Representation
 The `World` can return a **hashable** state via `get_hashable_state()`, which is necessary for algorithms such as [Monte Carlo Tree Search (MCTS)](https://en.wikipedia.org/wiki/Monte_Carlo_tree_search).
 
+## Complete Example
+In the below example, we set each `agent` to make random decisions. We also use the `WorldRenderer` function to display output in the terminal. An example of this is shown at the top of this README.md file.
+```python
+from gridworld import World, WorldRenderer
+
+height, width = 15, 20
+num_agents = 20
+num_objectives = 35
+max_steps = 300
+fps = 2
+
+# Initialize world and renderer
+world = World(height=height, width=width, agents=num_agents, objectives=num_objectives, seed=8, use_walls = True)
+renderer = WorldRenderer(cell_width=3)
+
+# Collect frames
+frames = []
+
+for step in range(max_steps):
+    # Random decisions for all agents (0=no_op, 1=N, 2=E, 3=S, 4=W)
+    decisions = {agent_id: world.rng.integers(0, 5) for agent_id in range(1, num_agents + 1)}
+
+    # Step the world
+    world, rewards, done = world.step(decisions)
+
+    frames.append(world.copy())
+
+    if done:
+        print(f"All objectives collected in {step+1} steps.")
+        break
+
+# Animate frames
+renderer.animate(frames, fps=fps, exit_key="q")
+
+print("Simulation finished.")
+```
+
 ## `TODO`
 
 Below is a list of items on the `TODO` list in no particular order:
@@ -88,5 +124,6 @@ Below is a list of items on the `TODO` list in no particular order:
 - Better Rendering
 - Optional different collision rules
 - [Gymnasium](https://github.com/Farama-Foundation/Gymnasium) Compatibility 
+
 
 
