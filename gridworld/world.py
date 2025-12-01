@@ -1,39 +1,161 @@
 import numpy as np
-from typing import Optional, Dict
+from typing import Optional, Dict, List, Tuple
+from collections import deque
+import copy
 
 class World:
-    def __init__(self, height: int, width: int, seed: Optional[int] = None, agents: int = 1, objectives: int = 1, **kwargs):
+    def __init__(self, height: int, width: int, seed: Optional[int] = None, agents: int = 1, objectives: int = 1, use_walls: Optional[bool] = False, **kwargs):
         self.height = height
         self.width = width
         self.rng = np.random.default_rng(seed)
         self.agents = agents
         self.objectives = objectives
+        self.use_walls = use_walls
         self.agent_positions = { }
 
-        self.map = np.zeros(height * width)
-        if self.map.size < (self.agents + self.objectives):
+        # Check to make sure agents and objectives are able to fit
+        if (height * width) < (self.agents + self.objectives + 1):
             raise ValueError(f"Defined map size ({self.width} by {self.height}) is not large enough for number of agents ({self.agents}) and objectives ({self.objectives}).")
+
+        self.map = np.zeros((height, width))
         self.construct()
 
     def construct(self):
         """
         World helper method.
-        Performs initial construction of a world by inserting number of agents and objectives, then shuffling.
+        Constructs the map.
+        Generates walls (if enabled), via rejection sampling.
+        Places agents and objectives in remaining valid space.
         """
+
+        valid_map_found = False
+
+        while not valid_map_found: 
+            self.map = np.zeros((self.height, self.width))
+
+            if self.use_walls:
+                self._generate_walls()
+
+                if not self._check_connectivity():
+                    continue
+
+            valid_map_found = True
+
+        available_coords = np.argwhere(self.map == 0)
+
+        # TODO: This currently will simply restart the process. Probably want to change that.
+        if len(available_coords) < (self.agents + self.objectives):
+            self.construct()
+            return
+
+        # Shuffle *only* the available coordinates to place the objectives and agents randomly
+        self.rng.shuffle(available_coords)
+
         # This will insert the number of agents into the map
-        self.map[:self.agents] = np.arange(1, self.agents + 1)
+        for i in range(self.agents):
+            y, x = available_coords[i]
+            agent_id = i + 1
+            self.map[y, x] = agent_id
+            self.agent_positions[agent_id] = (y,x)
+
         # Insert the number of objectives into the map
         # Each objective is identified by a "-1"
-        self.map[self.agents:self.agents + self.objectives] = -1
-        self.rng.shuffle(self.map)
+        for i in range(self.agents, self.agents + self.objectives):
+            y, x = available_coords[i]
+            self.map[y, x] = -1
 
-        # Construct map into correct shape after shuffling
-        self.map = self.map.reshape(self.height, self.width)
+    def _generate_walls(self):
+        """
+        Generates walls, limiting wall count to 25% of remaining empty spaces.
+        Empty spaces are defined by: total_spaces - (num_of_objectives + num_of_agents + 1)
+        """
 
-        indices = np.argwhere(self.map > 0)
-        for idx, (y, x) in enumerate(indices):
-            agent_id = int(self.map[y, x])
-            self.agent_positions[agent_id] = (y, x)
+        # NOTE: difference between wall *tiles* and wall *segments*
+        # We really do not want there to just be random noise wall tiles
+
+        total_slots = self.height * self.width
+        reserved_slots = self.agents + self.objectives + 1
+
+        available_space = total_slots - reserved_slots
+
+        # Number of wall tiles we would like
+        target_wall_tiles = int(available_space * 0.2)
+
+        # Number of wall tiles we have
+        current_wall_tiles = 0
+        attempts = 0
+        max_attempts = target_wall_tiles * 10 # arbitrary rn
+        # Direction for wall generation (follows our established convention from agent_actions)
+        current_direction = self.rng.integers(1,5)
+
+        while current_wall_tiles < target_wall_tiles and attempts < max_attempts:
+            # Pick a random start for wall *segment*
+            y = self.rng.integers(0, self.height)
+            x = self.rng.integers(0, self.width)
+
+            # TODO: Wall segments should probably be dynamic? Based on map size?
+
+            # Decide length of current wall segment
+            segment_length = self.rng.integers(2, 6)
+
+
+            if self.rng.random() < 0.7: # 70% chance to change
+                current_direction = self.rng.integers(1,5)
+
+            dy, dx = self._decode_action(current_direction)
+
+            cy, cx = y, x
+            for _ in range(segment_length):
+                if not (0 <= cy < self.height and 0 <= cx < self.width):
+                    break # Hit a boundary, stop this segment
+
+                # Check if it's an empty spot (can place a wall)
+                if self.map[cy, cx] == 0:
+                    self.map[cy, cx] = -2 # Place wall
+                    current_wall_tiles += 1
+                    if current_wall_tiles >= target_wall_tiles:
+                        return
+
+                cy += dy
+                cx += dx
+
+            attempts += 1
+
+    def _check_connectivity(self) -> bool:
+        """
+        Uses Breadth-first search (BFS) to ensure all non-wall tiles are reachable from any other non-wall tiels
+        """
+
+        start_node = None
+        zeros = np.argwhere(self.map == 0)
+        if len(zeros) > 0:
+            # First non-wall zero
+            start_node = tuple(zeros[0])
+        else:
+            return False # Full, therefore not connected
+
+        queue = deque([start_node])
+        visited = set([start_node])
+        reachable_count = 0
+
+        while queue:
+            cy, cx = queue.popleft()
+            reachable_count += 1
+
+            for action_code in range(1, 5):
+                dy, dx = self._decode_action(action_code)
+                ny, nx = cy + dy, cx + dx
+
+                if 0 <= ny < self.height and 0 <= nx < self.width:
+                    if (ny, nx) not in visited and self.map[ny, nx] != -2:
+                        visited.add((ny, nx))
+                        queue.append((ny, nx))
+
+        total_tiles = self.height * self.width
+        wall_tiles_count = np.sum(self.map == -2)
+        expected_reachable = total_tiles - wall_tiles_count
+
+        return reachable_count == expected_reachable
 
     def copy(self):
         """
@@ -43,6 +165,8 @@ class World:
 
         new_world.map = np.copy(self.map)
         new_world.agent_positions = self.agent_positions.copy()
+
+        new_world.rng = copy.copy(self.rng)
 
         return new_world
 
@@ -74,7 +198,6 @@ class World:
 
         state, rewards, done = next_world._apply_positions(final_positions, current_map=self.map)
 
-
         return next_world, rewards, done
 
     def _is_valid_move(self, new_y: int, new_x: int, current_map: np.ndarray):
@@ -82,7 +205,12 @@ class World:
         Receives: Coordinates (y, x) to verify if coordinate is out-of-bounds
         """
 
+        # Bounds check
         if (new_y < 0) or (new_y >= self.height) or (new_x < 0) or (new_x >= self.width):
+            return False
+
+        # Walls check
+        if current_map[new_y, new_x] == -2:
             return False
 
         # NOTE: if we want agents to be able to take place of agents that are intending to move, need to change this logic, currently an agent has to wait at least one step before it can move into an empty space
@@ -145,10 +273,10 @@ class World:
             new_map[y, x] = agent_id
             # If agent moves into where an objective was, give reward +1
             if current_map[y, x] == -1:
-                rewards[agent_id] = rewards.get(agent_id, 0) + 1
+                rewards[agent_id] = 1.0
             # If agent does not move into objective, apply small punishment
             else:
-                rewards[agent_id] = rewards.get(agent_id, 0) - 0.1
+                rewards[agent_id] = -0.1
 
             new_agent_positions[agent_id] = (y, x)
 
