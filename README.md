@@ -1,5 +1,5 @@
 # `gridlab`
-![demo gif](.assets/demo.gif)
+![demo gif](./assets/demo.gif)
 A **simple** Python environment for experimenting with gridworlds for single or multi-agent reinforcement learning.
 
 ## Getting Started
